@@ -1,0 +1,4 @@
+-- error: expected int, found str
+main :: () {
+    n: int = "hello"
+}

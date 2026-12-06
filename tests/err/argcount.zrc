@@ -1,0 +1,3 @@
+-- error: takes 2 arguments
+add :: (a: int, b: int) -> int { a + b }
+main :: () { print(add(1)) }

@@ -1,0 +1,4 @@
+-- trap: taut failed: 1 > 2
+main :: () {
+    taut(1 > 2)
+}

@@ -1,0 +1,37 @@
+# Builds zc for each platform and attaches the binaries to a GitHub release when you push a tag
+# like v0.2.0. install.sh downloads these (zc-<os>-<arch>).
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,    name: zc-linux-x86_64,    static: "1" }
+          - { os: ubuntu-24.04-arm, name: zc-linux-aarch64,   static: "1" }
+          - { os: macos-latest,     name: zc-darwin-aarch64,  static: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make STATIC=${{ matrix.static }} test
+      - run: cp dist/zc ${{ matrix.name }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.name }}
+
+  armv7:   # 32-bit ARM (Raspberry Pi 3 on a 32-bit OS), cross-compiled and smoke-tested under qemu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf qemu-user
+      - run: make armv7
+      - run: qemu-arm dist-armv7/zc --version
+      - run: cp dist-armv7/zc zc-linux-armv7
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: zc-linux-armv7

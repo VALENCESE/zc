@@ -1,0 +1,32 @@
+-- assignment vs declaration, scoping, loop and early exit
+main :: () {
+    best = @0
+    for i in 1..=5 {
+        for j in 1..=5 {
+            if i * j > best {
+                best = i * j
+            }
+        }
+    }
+    print("best:", best)
+
+    n = @0
+    loop {
+        n += 1
+        if n == 3 {
+            continue
+        }
+        if n > 5 {
+            break
+        }
+        print("n =", n)
+    }
+
+    flag: bool = @false
+    flag = not flag
+    print(flag, 1 < 2 and 2 < 3, 1 > 2 or false)
+    x: float = 1
+    print(x, 2.5e3, 1_000 + 1, 0xff)
+    print("tab\tquote\" brace\{ done")
+    print("a" == "a", "a" != "a", "a" == "b")
+}

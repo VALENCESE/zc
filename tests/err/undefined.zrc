@@ -1,0 +1,4 @@
+-- error: undefined variable
+main :: () {
+    print(oops)
+}
