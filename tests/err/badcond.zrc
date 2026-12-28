@@ -1,0 +1,5 @@
+-- error: needs a bool condition
+main :: () {
+    if 1 {
+    }
+}

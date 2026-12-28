@@ -1,0 +1,9 @@
+-- error: immutable
+P :: class {
+    hp: int = 1
+    hit :: (@self) { self.hp -= 1 }
+}
+main :: () {
+    p = P()
+    p.hit()
+}

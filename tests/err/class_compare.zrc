@@ -1,0 +1,7 @@
+-- error: compare their fields
+P :: class { hp: int = 1 }
+main :: () {
+    a = P()
+    b = P()
+    print(a == b)
+}

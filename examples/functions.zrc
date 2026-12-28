@@ -1,0 +1,45 @@
+-- functions.zrc: functions, recursion, implicit return, casts, floats
+
+square :: (x: int) -> int { x * x }
+
+fib :: (n: int) -> int {
+    if n < 2 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+average :: (a: float, b: float) -> float {
+    (a + b) / 2
+}
+
+is_even :: (n: int) -> bool {
+    n % 2 == 0
+}
+
+main :: () {
+    print("square(7) =", square(7))
+    print("fib(20)   =", fib(20))
+    print("average   =", average(3.0, 4.5))
+
+    total = @0
+    for i in 0..10 {
+        if is_even(i) {
+            total += i
+        }
+    }
+    print("sum of evens below 10: {total}")
+
+    n = 7
+    ratio = n as float / 2
+    print("7 / 2 as float:", ratio)
+    print("truncated:", ratio as! int)
+
+    countdown = @3
+    while countdown > 0 {
+        print("t-minus {countdown}")
+        countdown -= 1
+    }
+    taut(countdown == 0, "countdown should end at zero")
+    print("liftoff")
+}

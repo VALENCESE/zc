@@ -1,0 +1,58 @@
+Player :: class {
+    name: str,
+    hp: int = 100,
+
+    hit :: (@self, n: int) {
+        self.hp -= n
+        if self.hp < 0 {
+            self.hp = 0
+        }
+    }
+
+    alive :: (self) -> bool { self.hp > 0 }
+
+    title :: (self) -> str { "{self.name} the brave" }
+}
+
+Point :: class {
+    x: float,
+    y: float,
+}
+
+Pair :: class {
+    a: Point,
+    b: Point,
+}
+
+dist2 :: (p: Point) -> float { p.x * p.x + p.y * p.y }
+
+make_point :: (x: float) -> Point { Point(x: x, y: 1) }
+
+main :: () {
+    p = @Player(name: "Zed")
+    p.hit(30)
+    print("{p.name} has {p.hp} hp, alive: {p.alive()}")
+    p.hit(500)
+    print(p.hp, p.alive())
+    print(p.title())
+
+    q = Point(x: 3.0, y: 4.0)
+    print(dist2(q))
+
+    pair = @Pair(a: q, b: Point(x: 0, y: 1))
+    pair.b.x = 7.5
+    pair.a.y += 1
+    print(pair.b.x, pair.a.y)
+
+    hero = Player(name: "Ada", hp: 10)
+    print(hero.name, hero.hp, hero.alive())
+    print(make_point(2.5).x)
+
+    total = @0
+    for i in 1..=3 {
+        extra = @Player(name: "n{i}", hp: i * 10)
+        extra.hit(5)
+        total += extra.hp
+    }
+    print("total hp: {total}")
+}

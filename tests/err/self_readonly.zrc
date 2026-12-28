@@ -1,0 +1,6 @@
+-- error: read-only
+P :: class {
+    hp: int = 1
+    heal :: (self) { self.hp += 1 }
+}
+main :: () { }

@@ -1,0 +1,5 @@
+-- error: use interpolation
+main :: () {
+    a = "x"
+    print(a + "y")
+}

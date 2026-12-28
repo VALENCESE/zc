@@ -1,0 +1,5 @@
+-- hello.zrc: the smallest Zarc program
+main :: () {
+    name = "Zarc"
+    print("Hello from {name}!")
+}

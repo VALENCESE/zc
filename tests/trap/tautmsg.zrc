@@ -1,0 +1,5 @@
+-- trap: taut failed: bad value 7
+main :: () {
+    v = 7
+    taut(v < 5, "bad value {v}")
+}

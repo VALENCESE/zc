@@ -1,0 +1,6 @@
+-- error: immutable
+P :: class { hp: int = 1 }
+main :: () {
+    p = P()
+    p.hp = 5
+}

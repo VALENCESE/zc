@@ -1,0 +1,2 @@
+-- error: outside of a loop
+main :: () { break }

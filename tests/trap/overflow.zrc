@@ -1,0 +1,6 @@
+-- trap: integer overflow
+main :: () {
+    big = @9223372036854775807
+    big += 1
+    print(big)
+}

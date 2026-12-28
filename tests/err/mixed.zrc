@@ -1,0 +1,5 @@
+-- error: cannot mix int and float
+main :: () {
+    n = 3
+    print(n * 0.5)
+}

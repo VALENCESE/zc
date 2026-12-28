@@ -1,0 +1,4 @@
+-- error: contains itself
+A :: class { b: B }
+B :: class { a: A }
+main :: () { }
