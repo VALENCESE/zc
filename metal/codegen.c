@@ -12,9 +12,16 @@ static FILE *out;
 static const char *g_file;
 static int loop_id;
 
+typedef struct { const Stmt *s; } DeferItem;
+static DeferItem defer_stack[1024];
+static int defer_sp = 0;
+static int defer_marks[256];
+static int defer_mark_sp = 0;
+static int in_func = 0;
+
 static const char *ctype(Ty t)
 {
-    static char bufs[8][160];
+    static char bufs[16][256];
     static int bi;
     switch (t->kind) {
     case K_VOID: return "void";
@@ -22,9 +29,25 @@ static const char *ctype(Ty t)
     case K_INT: return "int64_t";
     case K_FLOAT: return "double";
     case K_STR: return "zstr";
+    case K_CCHAR: return "char";
     case K_CLASS: {
-        char *b = bufs[bi++ & 7];
-        snprintf(b, 160, "Z_%s", t->name);
+        char *b = bufs[bi++ & 15];
+        snprintf(b, 256, "Z_%s", t->name);
+        return b;
+    }
+    case K_PTR: {
+        char *b = bufs[bi++ & 15];
+        if (t->inner && t->inner->kind == K_VOID) { snprintf(b,256,"void*"); return b; }
+        snprintf(b, 256, "%s*", ctype(t->inner ? t->inner : TY_VOID));
+        return b;
+    }
+    case K_OPT: {
+        /* nullable pointer or sentinel struct; for pointers/str keep pointer, else boxed */
+        if (t->inner && (t->inner->kind == K_PTR || t->inner->kind == K_STR || t->inner->kind == K_CLASS)) {
+            return ctype(t->inner);
+        }
+        char *b = bufs[bi++ & 15];
+        snprintf(b,256,"zopt_%s", t->inner? (t->inner->kind==K_INT?"int":t->inner->kind==K_FLOAT?"float":t->inner->kind==K_BOOL?"bool":"int") : "int");
         return b;
     }
     }
@@ -155,6 +178,9 @@ static void expr(const Expr *e)
         c_string(e->sval, e->slen);
         fprintf(out, ", %zu)", e->slen);
         break;
+    case E_NIL:
+        fputs("NULL", out);
+        break;
     case E_INTERP:
         fprintf(out, "zarc_interp(%d, (zpart[]){", e->nargs);
         for (int i = 0; i < e->nargs; i++) {
@@ -215,7 +241,13 @@ static void expr(const Expr *e)
             }
             fputc(')', out);
         } else {
-            fprintf(out, "zrc_%s(", e->name);
+            if (e->fn && e->fn->is_extern) {
+                fprintf(out, "%s(", e->fn->c_name ? e->fn->c_name : e->name);
+            } else {
+                fputs("zrc_", out);
+                for (const char *q=e->name; *q; q++) fputc(*q=='.'?'_':*q, out);
+                fputc('(', out);
+            }
             for (int i = 0; i < e->nargs; i++) {
                 if (i) fputs(", ", out);
                 expr(e->args[i]);
@@ -228,6 +260,9 @@ static void expr(const Expr *e)
             fputs("(!(", out);
             expr(e->lhs);
             fputs("))", out);
+        } else if (e->op == T_QUESTION) {
+            /* postfix ? - placeholder: just emit value (real error/opt unwrapping TODO) */
+            expr(e->lhs);
         } else if (e->ty == TY_INT) {
             fputs("zarc_neg(", out);
             expr(e->lhs);
@@ -239,12 +274,25 @@ static void expr(const Expr *e)
         }
         break;
     case E_BINARY:
-        if (e->lhs->ty == TY_STR && (e->op == T_EQEQ || e->op == T_NEQ)) {
+        if (e->op == T_QUESTION) {
+            /* ?: elvis - simple C ternary using nil/NULL check; works for pointers/opts */
+            fputs("({ __auto_type _zv = ", out);
+            expr(e->lhs);
+            fputs("; _zv ? _zv : (", out);
+            expr(e->rhs);
+            fputs("); })", out);
+        } else if (e->op == T_IS) {
+            fputs("((", out); expr(e->lhs); fputs(") == (", out); expr(e->rhs); fputs("))", out);
+        } else if (e->lhs->ty == TY_STR && (e->op == T_EQEQ || e->op == T_NEQ)) {
             fputs(e->op == T_NEQ ? "(!zarc_str_eq(" : "zarc_str_eq(", out);
             expr(e->lhs);
             fputs(", ", out);
             expr(e->rhs);
             fputs(e->op == T_NEQ ? "))" : ")", out);
+        } else if (e->lhs->ty && e->lhs->ty->kind == K_PTR && (e->op == T_EQEQ || e->op == T_NEQ)) {
+            fputs("((", out); expr(e->lhs); fprintf(out, ") %s (", c_op(e->op)); expr(e->rhs); fputs("))", out);
+        } else if (e->lhs->ty && e->lhs->ty->kind == K_OPT && (e->op == T_EQEQ || e->op == T_NEQ)) {
+            fputs("((", out); expr(e->lhs); fprintf(out, ") %s (", c_op(e->op)); expr(e->rhs); fputs("))", out);
         } else if (e->ty == TY_INT) { /* checked int arithmetic */
             fprintf(out, "%s(", int_fn(e->op));
             expr(e->lhs);
@@ -264,15 +312,52 @@ static void expr(const Expr *e)
         expr(e->lhs);
         fputs("))", out);
         break;
+    case E_INDEX:
+        fputc('(', out); expr(e->lhs); fputs(")[", out); expr(e->index); fputc(']', out); break;
+    case E_ARRAY: {
+        /* C compound literal; type may be unknown here so emit as int64_t[] fallback */
+        const char *et = (e->ty && e->ty->kind==K_PTR && e->ty->inner)? ctype(e->ty->inner) : "int64_t";
+        fprintf(out, "((%s[]){", et);
+        for(int i=0;i<e->nargs;i++){ if(i) fputs(", ",out); expr(e->args[i]); }
+        fputs("})", out);
+        break;
+    }
+    case E_ADDR:
+        fputs("(&(", out); expr(e->lhs); fputs("))", out); break;
+    case E_DEREF:
+        fputs("(*(", out); expr(e->lhs); fputs("))", out); break;
     }
 }
 
 static void stmt(const Stmt *s, int lvl);
 
+static void emit_defer_to(int mark, int lvl)
+{
+    for (int i = defer_sp - 1; i >= mark; i--) {
+        const Stmt *d = defer_stack[i].s;
+        indent(lvl);
+        if (d->expr->kind == E_CALL) {
+            /* emit as statement expr */
+            if (d->expr->ty != TY_VOID) fputs("(void)", out);
+            expr(d->expr);
+            fputs(";\n", out);
+        } else {
+            if (d->expr->ty != TY_VOID) fputs("(void)", out);
+            expr(d->expr);
+            fputs(";\n", out);
+        }
+    }
+}
+
 static void block(const Stmt *blk, int lvl)
 {
     fputs("{\n", out);
+    int mark = defer_sp;
+    if (defer_mark_sp < 256) defer_marks[defer_mark_sp++] = mark;
     for (const Stmt *s = blk->body; s; s = s->next) stmt(s, lvl + 1);
+    emit_defer_to(mark, lvl + 1);
+    defer_sp = mark;
+    if (defer_mark_sp > 0) defer_mark_sp--;
     indent(lvl);
     fputc('}', out);
 }
@@ -374,7 +459,17 @@ static void stmt(const Stmt *s, int lvl)
         fputs("}\n", out);
         break;
     }
+    case S_DEFER:
+        if (defer_sp < 1024) { defer_stack[defer_sp++].s = s; }
+        break;
+    case S_FAIL:
+        indent(lvl);
+        /* minimal: print and exit for now */
+        fputs("{ fflush(stdout); fprintf(stderr, \"zarc: fail\\n\"); exit(1); }\n", out);
+        break;
     case S_RETURN:
+        /* run defers for this function scope (all) */
+        emit_defer_to(0, lvl);
         indent(lvl);
         if (s->expr) {
             fputs("return ", out);
@@ -441,11 +536,14 @@ void codegen(Program *p, FILE *o)
     loop_id = 0;
 
     fprintf(out, "/* generated by zc %s from %s - do not edit */\n", ZARC_VERSION, p->file);
-    fputs("#include \"zarc_rt.h\"\n\n", out);
+    fputs("#include \"zarc_rt.h\"\n", out);
+    for(int i=0;i<p->ncheaders;i++) fprintf(out, "#include \"%s\"\n", p->cheaders[i]);
+    fputc('\n', out);
 
     for (int i = 0; i < p->nclasses; i++) emit_class(p->classes[i]);
 
     for (int i = 0; i < p->nfuncs; i++) {
+        if (p->funcs[i]->is_extern) continue;
         signature(p->funcs[i]);
         fputs(";\n", out);
     }
@@ -457,6 +555,7 @@ void codegen(Program *p, FILE *o)
     fputc('\n', out);
 
     for (int i = 0; i < p->nfuncs; i++) {
+        if (p->funcs[i]->is_extern) continue;
         signature(p->funcs[i]);
         fputc(' ', out);
         block(p->funcs[i]->body, 0);

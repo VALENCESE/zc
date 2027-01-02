@@ -21,8 +21,9 @@ static void usage(FILE *f)
     fputs("zc " ZARC_VERSION " - the Zarc compiler\n"
           "\n"
           "usage:\n"
-          "  zc run   <file.zrc>                       compile and run (debug checks on)\n"
+          "  zc run   <file.zrc> [-- <args>]           compile and run (debug checks on)\n"
           "  zc build <file.zrc> [-o out] [--release]  compile to an executable\n"
+          "             [-l lib] [-L dir] [-I dir] [extra.c]\n"
           "  zc check <file.zrc>                       parse and type-check only\n"
           "  zc emit  <file.zrc>                       print the generated C\n"
           "  zc --version\n"
@@ -88,7 +89,11 @@ static void remove_workdir(const char *dir)
 }
 
 /* Front end, then generated C + runtime into 'dir', then the C compiler. */
-static void compile(const char *path, const char *dir, const char *exe, const char *optflags)
+typedef struct { const char **items; int n; } StrList;
+static void sl_push(StrList *l, const char *s){ l->items = xrealloc((void*)l->items, (size_t)(l->n+1)*sizeof(char*)); l->items[l->n++]=s; }
+
+static void compile(const char *path, const char *dir, const char *exe, const char *optflags,
+                    StrList *extra_c, StrList *libs, StrList *libdirs, StrList *incdirs)
 {
     Program prog = front_end(path);
     char cpath[4200], hpath[4200];
@@ -112,9 +117,14 @@ static void compile(const char *path, const char *dir, const char *exe, const ch
     fclose(f);
 
     const char *cc = getenv("CC");
-    char cmd[8600];
-    snprintf(cmd, sizeof cmd, "%s -std=gnu11 %s -fwrapv -w -I'%s' -o '%s' '%s' -lm",
-             cc && *cc ? cc : "cc", optflags, dir, exe, cpath);
+    char cmd[16384];
+    int off = snprintf(cmd, sizeof cmd, "%s -std=gnu11 %s -fwrapv -w -I'%s'", cc && *cc ? cc : "cc", optflags, dir);
+    if (incdirs) for(int i=0;i<incdirs->n;i++) off += snprintf(cmd+off, sizeof cmd - (size_t)off, " -I'%s'", incdirs->items[i]);
+    off += snprintf(cmd+off, sizeof cmd - (size_t)off, " -o '%s' '%s'", exe, cpath);
+    if (extra_c) for(int i=0;i<extra_c->n;i++) off += snprintf(cmd+off, sizeof cmd - (size_t)off, " '%s'", extra_c->items[i]);
+    if (libdirs) for(int i=0;i<libdirs->n;i++) off += snprintf(cmd+off, sizeof cmd - (size_t)off, " -L'%s'", libdirs->items[i]);
+    if (libs) for(int i=0;i<libs->n;i++) off += snprintf(cmd+off, sizeof cmd - (size_t)off, " -l%s", libs->items[i]);
+    off += snprintf(cmd+off, sizeof cmd - (size_t)off, " -lm");
     if (sh(cmd) != 0) {
         fputs("zc: the C compiler failed. Is a C compiler installed (cc, gcc or clang)?\n"
               "    If it is, this is a zc bug: 'zc emit' shows the generated C.\n",
@@ -148,16 +158,30 @@ static int zc_main(int argc, char **argv)
     const char *cmd = argv[1];
     const char *file = NULL, *outpath = NULL;
     bool release = false;
+    StrList extra_c={0}, libs={0}, libdirs={0}, incdirs={0};
+    char **run_args = NULL; int nrun_args = 0;
     for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--")) { run_args = &argv[i+1]; nrun_args = argc - (i+1); break; }
         if (!strcmp(argv[i], "-o") && i + 1 < argc) outpath = argv[++i];
         else if (!strcmp(argv[i], "--release")) release = true;
+        else if ((!strcmp(argv[i], "-l") || !strcmp(argv[i], "-L") || !strcmp(argv[i], "-I")) && i+1 < argc) {
+            const char *v = argv[++i];
+            if (!strcmp(argv[i-1], "-l")) sl_push(&libs,v);
+            else if (!strcmp(argv[i-1], "-L")) sl_push(&libdirs,v);
+            else sl_push(&incdirs,v);
+        }
+        else if (argv[i][0]=='-' && argv[i][1]=='l' && argv[i][2]) sl_push(&libs, argv[i]+2);
+        else if (argv[i][0]=='-' && argv[i][1]=='L' && argv[i][2]) sl_push(&libdirs, argv[i]+2);
+        else if (argv[i][0]=='-' && argv[i][1]=='I' && argv[i][2]) sl_push(&incdirs, argv[i]+2);
         else if (argv[i][0] == '-') {
             fprintf(stderr, "zc: unknown option '%s'\n", argv[i]);
             return 1;
         } else if (!file) file = argv[i];
         else {
-            fprintf(stderr, "zc: unexpected argument '%s'\n", argv[i]);
-            return 1;
+            /* treat extra .c/.o files as extra sources */
+            const char *dot = strrchr(argv[i], '.');
+            if (dot && (!strcmp(dot,".c")||!strcmp(dot,".o")||!strcmp(dot,".a"))) sl_push(&extra_c, argv[i]);
+            else { fprintf(stderr, "zc: unexpected argument '%s'\n", argv[i]); return 1; }
         }
     }
     if (!file) {
@@ -181,7 +205,7 @@ static int zc_main(int argc, char **argv)
         const char *exe = outpath ? outpath : def;
         char dir[4096];
         make_workdir(dir, sizeof dir);
-        compile(file, dir, exe, release ? "-O3" : "-O2");
+        compile(file, dir, exe, release ? "-O3" : "-O2", &extra_c,&libs,&libdirs,&incdirs);
         remove_workdir(dir);
         return 0;
     }
@@ -189,8 +213,9 @@ static int zc_main(int argc, char **argv)
         char dir[4096], exe[4200], run[4300];
         make_workdir(dir, sizeof dir);
         snprintf(exe, sizeof exe, "%s/prog", dir);
-        compile(file, dir, exe, "-O0 -DZARC_CHECKED");
+        compile(file, dir, exe, "-O0 -DZARC_CHECKED", &extra_c,&libs,&libdirs,&incdirs);
         snprintf(run, sizeof run, "'%s'", exe);
+        for(int i=0;i<nrun_args;i++){ char *old=xstrdup(run); snprintf(run,sizeof run,"%s '%s'", old, run_args[i]); free(old); }
         int rc = sh(run);
         remove_workdir(dir);
         return rc;
@@ -269,7 +294,7 @@ static int run_cached(const char *file, char **extra, int nextra)
     make_workdir(work, sizeof work);
     if (cached) snprintf(tmpexe, sizeof tmpexe, "%s.tmp%ld", exe, (long)getpid());
     else snprintf(tmpexe, sizeof tmpexe, "%s/prog", work);
-    compile(file, work, tmpexe, flags);
+    compile(file, work, tmpexe, flags, NULL,NULL,NULL,NULL);
 
     if (cached) {
         remove_workdir(work);

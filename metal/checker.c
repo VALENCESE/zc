@@ -14,11 +14,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-const Type ty_void_obj = {K_VOID, "void", NULL, 0, 0};
-const Type ty_bool_obj = {K_BOOL, "bool", NULL, 0, 0};
-const Type ty_int_obj = {K_INT, "int", NULL, 0, 0};
-const Type ty_float_obj = {K_FLOAT, "float", NULL, 0, 0};
-const Type ty_str_obj = {K_STR, "str", NULL, 0, 0};
+const Type ty_void_obj = {K_VOID, "void", NULL, NULL, 0, 0};
+const Type ty_bool_obj = {K_BOOL, "bool", NULL, NULL, 0, 0};
+const Type ty_int_obj = {K_INT, "int", NULL, NULL, 0, 0};
+const Type ty_float_obj = {K_FLOAT, "float", NULL, NULL, 0, 0};
+const Type ty_str_obj = {K_STR, "str", NULL, NULL, 0, 0};
+const Type ty_cchar_obj = {K_CCHAR, "c_char", NULL, NULL, 0, 0};
 
 typedef struct {
     const char *name;
@@ -46,19 +47,71 @@ static _Noreturn void err(int line, int col, const char *fmt, ...)
     zc_die(g_file, line, col, "%s", msg);
 }
 
-const char *ty_name(Ty t) { return t->name; }
+const char *ty_name(Ty t)
+{
+    static char bufs[8][128];
+    static int bi;
+    if (!t) return "?";
+    if (t->kind == K_OPT) {
+        char *b = bufs[bi++ & 7];
+        snprintf(b, 128, "?%s", ty_name(t->inner));
+        return b;
+    }
+    if (t->kind == K_PTR) {
+        char *b = bufs[bi++ & 7];
+        snprintf(b, 128, "*%s", ty_name(t->inner));
+        return b;
+    }
+    return t->name;
+}
+
+int is_numeric(Ty t) { return t == TY_INT || t == TY_FLOAT; }
 
 /* ----------------------------------------------------- class type registry */
 
 static Type **types;
 static int ntypes, captypes;
 
+Ty opt_type(Ty inner)
+{
+    /* linear scan is fine for now */
+    for (int i = 0; i < ntypes; i++)
+        if (types[i]->kind == K_OPT && types[i]->inner == inner) return types[i];
+    Type *t = xmalloc(sizeof *t);
+    memset(t,0,sizeof *t);
+    t->kind = K_OPT; t->inner = inner; t->name = ty_name((Ty)t); /* placeholder */
+    /* fix name */
+    static char bufs[256][128]; static int bi;
+    char *b = bufs[bi++ & 255];
+    snprintf(b,128,"?%s", ty_name(inner));
+    t->name = b;
+    if (ntypes == captypes) { captypes = captypes?captypes*2:16; types = xrealloc(types,(size_t)captypes*sizeof(Type*)); }
+    types[ntypes++] = t;
+    return t;
+}
+
+Ty ptr_type(Ty inner)
+{
+    for (int i = 0; i < ntypes; i++)
+        if (types[i]->kind == K_PTR && types[i]->inner == inner) return types[i];
+    Type *t = xmalloc(sizeof *t);
+    memset(t,0,sizeof *t);
+    t->kind = K_PTR; t->inner = inner;
+    static char bufs[256][128]; static int bi;
+    char *b = bufs[bi++ & 255];
+    snprintf(b,128,"*%s", ty_name(inner));
+    t->name = b;
+    if (ntypes == captypes) { captypes = captypes?captypes*2:16; types = xrealloc(types,(size_t)captypes*sizeof(Type*)); }
+    types[ntypes++] = t;
+    return t;
+}
+
 Ty class_type_get(const char *name, int line, int col)
 {
     for (int i = 0; i < ntypes; i++)
         if (!strcmp(types[i]->name, name)) return types[i];
     Type *t = xmalloc(sizeof *t);
-    *t = (Type){K_CLASS, xstrdup(name), NULL, line, col};
+    *t = (Type){K_CLASS, xstrdup(name), NULL, NULL, line, col};
     if (ntypes == captypes) {
         captypes = captypes ? captypes * 2 : 16;
         types = xrealloc(types, (size_t)captypes * sizeof(Type *));
@@ -167,6 +220,15 @@ static void retype(Expr *e, Ty t)
 static void coerce(Expr *e, Ty want)
 {
     if (e->ty == want) return;
+    if (e->kind == E_NIL && (want->kind == K_OPT || want->kind == K_PTR || want->kind == K_STR || want->kind == K_CLASS)) {
+        e->ty = want; return;
+    }
+    if (want->kind == K_OPT && e->ty == want->inner) return; /* wrap T into ?T (runtime same for ptrs for now) */
+    if (want->kind == K_OPT && e->kind != E_NIL && e->ty && e->ty->kind != K_OPT) {
+        /* allow coercing inner */
+        if (e->is_lit && e->ty == TY_INT && want->inner == TY_FLOAT) { retype(e, TY_FLOAT); e->ty = want; return; }
+        if (e->ty == want->inner) { e->ty = want; return; }
+    }
     if (e->is_lit && e->ty == TY_INT && want == TY_FLOAT) {
         retype(e, TY_FLOAT);
         return;
@@ -175,6 +237,8 @@ static void coerce(Expr *e, Ty want)
         err(e->line, e->col, "expected float, found int; convert it with 'as float'");
     if (e->ty == TY_FLOAT && want == TY_INT)
         err(e->line, e->col, "expected int, found float; use 'as! int' to truncate");
+    if (e->ty->kind == K_PTR && want->kind == K_PTR) return; /* loose ptr compat for C interop for now */
+    if (want->kind == K_PTR && e->kind == E_NIL) { e->ty = want; return; }
     err(e->line, e->col, "type mismatch: expected %s, found %s", ty_name(want), ty_name(e->ty));
 }
 
@@ -182,6 +246,8 @@ static void coerce(Expr *e, Ty want)
 static Ty unify(Expr *l, Expr *r, const char *op)
 {
     if (l->ty == r->ty) return l->ty;
+    if (l->kind == E_NIL && (r->ty->kind==K_PTR||r->ty->kind==K_OPT||r->ty->kind==K_STR||r->ty->kind==K_CLASS)) { l->ty=r->ty; return r->ty; }
+    if (r->kind == E_NIL && (l->ty->kind==K_PTR||l->ty->kind==K_OPT||l->ty->kind==K_STR||l->ty->kind==K_CLASS)) { r->ty=l->ty; return l->ty; }
     if (l->is_lit && l->ty == TY_INT && r->ty == TY_FLOAT) {
         retype(l, TY_FLOAT);
         return TY_FLOAT;
@@ -190,10 +256,11 @@ static Ty unify(Expr *l, Expr *r, const char *op)
         retype(r, TY_FLOAT);
         return TY_FLOAT;
     }
-    if ((l->ty == TY_INT && r->ty == TY_FLOAT) || (l->ty == TY_FLOAT && r->ty == TY_INT))
+    if (is_numeric(l->ty) && is_numeric(r->ty))
         err(l->line, l->col,
             "cannot mix int and float in '%s'; convert one side with 'as' (for example 'n as float')",
             op);
+    if (l->ty->kind==K_PTR && r->ty->kind==K_PTR) return l->ty;
     err(l->line, l->col, "cannot use '%s' between %s and %s", op, ty_name(l->ty), ty_name(r->ty));
 }
 
@@ -269,8 +336,36 @@ static void check_ctor(Expr *e, Class *c)
     e->ty = c->type;
 }
 
+static Func *find_func_ns(const char *ns, const char *name)
+{
+    char buf[256]; snprintf(buf,sizeof buf,"%s.%s", ns, name);
+    Func *f = find_func(buf);
+    if (f) return f;
+    /* also allow plain name for selective grabs */
+    return find_func(name);
+}
+
 static void check_method_call(Expr *e)
 {
+    /* namespace call: ns.func(...) where ns is not a variable */
+    if (e->recv->kind == E_IDENT) {
+        Sym *sv = lookup(e->recv->name);
+        if (!sv) {
+            Func *f = find_func_ns(e->recv->name, e->name);
+            if (f) {
+                e->recv = NULL; /* turn into plain call */
+                e->name = xstrdup(f->name);
+                e->fn = f; e->builtin = BI_USER;
+                reject_named(e);
+                if (e->nargs != f->nparams)
+                    err(e->line, e->col, "'%s' takes %d argument%s, but %d given", f->name,
+                        f->nparams, f->nparams==1?"":"s", e->nargs);
+                for (int i=0;i<e->nargs;i++){ check_value(e->args[i]); coerce(e->args[i], f->params[i].ty); }
+                e->ty = f->ret;
+                return;
+            }
+        }
+    }
     check_value(e->recv);
     Ty rt = e->recv->ty;
     if (rt->kind != K_CLASS)
@@ -384,8 +479,8 @@ static void check_binary(Expr *e)
         e->is_lit = e->lhs->is_lit && e->rhs->is_lit;
         return;
     }
-    if (op == T_EQEQ || op == T_NEQ) {
-        if (t == TY_VOID) err(e->line, e->col, "cannot compare void values");
+    if (op == T_EQEQ || op == T_NEQ || op == T_IS) {
+        if (t == TY_VOID && op != T_IS) err(e->line, e->col, "cannot compare void values");
         e->ty = TY_BOOL;
         return;
     }
@@ -411,6 +506,9 @@ static void check_expr(Expr *e)
         break;
     case E_STR:
         e->ty = TY_STR;
+        break;
+    case E_NIL:
+        e->ty = opt_type(TY_VOID); /* placeholder; coerced by context */
         break;
     case E_INTERP:
         for (int i = 0; i < e->nargs; i++) {
@@ -479,8 +577,32 @@ static void check_expr(Expr *e)
                     "float to int is a narrowing cast (it truncates); write 'as! int'");
             break;
         }
+        if (from->kind == K_PTR && to->kind == K_PTR) break;
+        if (from->kind == K_PTR && to == TY_INT) { if(!e->cast_unchecked) err(e->line,e->col,"pointer to int needs 'as!'"); break; }
+        if (from == TY_INT && to->kind == K_PTR) { if(!e->cast_unchecked) err(e->line,e->col,"int to pointer needs 'as!'"); break; }
         err(e->line, e->col, "cannot cast %s to %s", ty_name(from), ty_name(to));
     }
+    case E_INDEX:
+        check_value(e->lhs);
+        check_value(e->index);
+        if (e->index->ty != TY_INT) err(e->index->line,e->index->col,"index must be int");
+        if (e->lhs->ty->kind == K_PTR) e->ty = e->lhs->ty->inner;
+        else err(e->line,e->col,"cannot index into %s (arrays/slices not fully implemented yet)", ty_name(e->lhs->ty));
+        break;
+    case E_ARRAY:
+        if (e->nargs == 0) err(e->line,e->col,"empty array literal needs a type (not supported yet)");
+        for(int i=0;i<e->nargs;i++){ check_value(e->args[i]); if(i>0) coerce(e->args[i], e->args[0]->ty); }
+        e->ty = ptr_type(e->args[0]->ty); /* temporary */
+        break;
+    case E_ADDR:
+        check_value(e->lhs);
+        e->ty = ptr_type(e->lhs->ty);
+        break;
+    case E_DEREF:
+        check_value(e->lhs);
+        if (e->lhs->ty->kind != K_PTR && e->lhs->ty->kind != K_OPT) err(e->line,e->col,"cannot dereference %s", ty_name(e->lhs->ty));
+        e->ty = e->lhs->ty->inner ? e->lhs->ty->inner : TY_VOID;
+        break;
     }
 }
 
@@ -622,6 +744,14 @@ static void check_stmt(Stmt *s)
     case S_CONTINUE:
         if (!g_loop) err(s->line, s->col, "'continue' outside of a loop");
         break;
+    case S_DEFER:
+        if (!s->expr) err(s->line,s->col,"defer needs an expression");
+        check_expr(s->expr);
+        break;
+    case S_FAIL:
+        if (s->expr) check_value(s->expr);
+        /* TODO: enforce function returns T! */
+        break;
     case S_BLOCK:
         check_block(s);
         break;
@@ -685,13 +815,14 @@ static bool always_returns(Stmt *s)
 
 static void check_func(Func *f)
 {
+    if (f->is_extern) return;
     g_fn = f;
     g_loop = 0;
     nsyms = 0;
     nmarks = 0;
 
     /* The last expression of a non-void function is its return value. */
-    if (f->ret != TY_VOID && f->body->body) {
+    if (f->ret != TY_VOID && f->body && f->body->body) {
         Stmt *last = f->body->body;
         while (last->next) last = last->next;
         if (last->kind == S_EXPR) last->kind = S_RETURN;
@@ -781,7 +912,7 @@ void check(Program *p)
 
     for (int i = 0; i < class_type_count(); i++) {
         Ty t = class_type_at(i);
-        if (!t->cls) err(t->line, t->col, "unknown type '%s'", t->name);
+        if (t->kind == K_CLASS && !t->cls) err(t->line, t->col, "unknown type '%s'", t->name);
     }
 
     for (int i = 0; i < p->nfuncs; i++) {

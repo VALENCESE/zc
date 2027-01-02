@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define ZARC_VERSION "0.3.0"
+#define ZARC_VERSION "0.4.0"
 
 /* ------------------------------------------------------------------ util.c */
 void *xmalloc(size_t n);
@@ -25,9 +25,11 @@ typedef enum {
     /* keywords */
     T_IF, T_ELSE, T_WHILE, T_LOOP, T_FOR, T_IN, T_RETURN, T_BREAK, T_CONTINUE,
     T_TRUE, T_FALSE, T_AND, T_OR, T_NOT, T_AS, T_CLASS,
+    T_NIL, T_IS, T_ALT, T_MATCH, T_FAIL, T_DEFER, T_GRAB, T_PUB, T_SHIP, T_EXTERN, T_WITH, T_FROM,
     /* punctuation */
-    T_LPAREN, T_RPAREN, T_LBRACE, T_RBRACE, T_COMMA, T_COLON, T_COLONCOLON,
-    T_ARROW, T_AT, T_BANG,
+    T_LPAREN, T_RPAREN, T_LBRACE, T_RBRACE, T_LBRACK, T_RBRACK,
+    T_COMMA, T_COLON, T_COLONCOLON, T_SEMI,
+    T_ARROW, T_FATARROW, T_AT, T_BANG, T_QUESTION, T_COLON_GT, T_TILDEGT, T_AMP,
     /* operators */
     T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT,
     T_EQ, T_EQEQ, T_NEQ, T_LT, T_LE, T_GT, T_GE,
@@ -54,7 +56,7 @@ TokenList lex(const char *src, const char *file, int line0, int col0);
 const char *tok_name(TokKind k);
 
 /* ------------------------------------------------------------------- types */
-typedef enum { K_VOID, K_BOOL, K_INT, K_FLOAT, K_STR, K_CLASS } TypeKind;
+typedef enum { K_VOID, K_BOOL, K_INT, K_FLOAT, K_STR, K_CLASS, K_OPT, K_PTR, K_CCHAR } TypeKind;
 
 typedef struct Class Class;
 
@@ -62,24 +64,29 @@ typedef struct Type {
     TypeKind kind;
     const char *name;
     Class *cls;    /* K_CLASS: set once the class is defined */
+    const struct Type *inner; /* K_OPT/K_PTR element type */
     int line, col; /* K_CLASS: where the name first appeared (for "unknown type") */
 } Type;
 
 /* A type is a pointer to one shared Type object, so types compare with ==. */
 typedef const Type *Ty;
 
-extern const Type ty_void_obj, ty_bool_obj, ty_int_obj, ty_float_obj, ty_str_obj;
+extern const Type ty_void_obj, ty_bool_obj, ty_int_obj, ty_float_obj, ty_str_obj, ty_cchar_obj;
 #define TY_VOID (&ty_void_obj)
 #define TY_BOOL (&ty_bool_obj)
 #define TY_INT (&ty_int_obj)
 #define TY_FLOAT (&ty_float_obj)
 #define TY_STR (&ty_str_obj)
+#define TY_CCHAR (&ty_cchar_obj)
 
 const char *ty_name(Ty t);
 Ty class_type_get(const char *name, int line, int col); /* finds or creates a class type */
 bool class_define(Class *c);                            /* false if the name is taken */
 int class_type_count(void);
 Ty class_type_at(int i);
+Ty opt_type(Ty inner);
+Ty ptr_type(Ty inner);
+int is_numeric(Ty t);
 
 /* --------------------------------------------------------------------- AST */
 typedef struct Expr Expr;
@@ -87,8 +94,9 @@ typedef struct Stmt Stmt;
 typedef struct Func Func;
 
 typedef enum {
-    E_INT, E_FLOAT, E_BOOL, E_STR, E_INTERP, E_IDENT,
-    E_CALL, E_UNARY, E_BINARY, E_CAST, E_FIELD
+    E_INT, E_FLOAT, E_BOOL, E_STR, E_NIL, E_INTERP, E_IDENT,
+    E_CALL, E_UNARY, E_BINARY, E_CAST, E_FIELD,
+    E_INDEX, E_ARRAY, E_ADDR, E_DEREF
 } ExprKind;
 
 enum { BI_USER = 0, BI_PRINT = 1, BI_TAUT = 2, BI_CTOR = 3 };
@@ -116,13 +124,16 @@ struct Expr {
     Func *fn;        /* E_CALL: resolved function or method */
     Class *cls;      /* E_CALL: the class being constructed (BI_CTOR) */
     int builtin;     /* E_CALL: BI_* */
+    Expr *index;     /* E_INDEX */
+    bool is_method;  /* call resolved as method */
 };
 
 typedef enum {
     S_SET,      /* "x = e": declaration or assignment, resolved by the checker */
     S_DECL,     /* new variable */
     S_ASSIGN,   /* assignment to an existing mutable variable or to a field */
-    S_EXPR, S_IF, S_WHILE, S_LOOP, S_FOR, S_RETURN, S_BREAK, S_CONTINUE, S_BLOCK
+    S_EXPR, S_IF, S_WHILE, S_LOOP, S_FOR, S_RETURN, S_BREAK, S_CONTINUE, S_BLOCK,
+    S_DEFER, S_FAIL
 } StmtKind;
 
 struct Stmt {
@@ -150,6 +161,7 @@ typedef struct {
 
 struct Func {
     char *name;
+    char *c_name;    /* extern/c-abi name override */
     Param *params;   /* for a method, does not include self */
     int nparams;
     Ty ret;
@@ -157,6 +169,9 @@ struct Func {
     int line, col;
     Class *owner;    /* non-NULL for a method */
     bool self_mut;   /* method declared with @self */
+    bool is_extern;
+    bool is_pub;
+    char *ns;        /* C grab namespace */
 };
 
 typedef struct {
@@ -183,6 +198,10 @@ typedef struct {
     Class **classes;
     int nclasses;
     const char *file;
+    char **links; int nlinks; /* -l names / link hints */
+    char **includes; int nincludes;
+    char **c_sources; int ncsources;
+    char **cheaders; int ncheaders;
 } Program;
 
 /* -------------------------------------------------------------- the stages */

@@ -1,0 +1,9 @@
+{
+  "main": { "prefix": "main", "body": ["main :: () {", "    $0", "}"], "description": "main function" },
+  "fn": { "prefix": "fn", "body": ["${1:name} :: (${2:args}) -> ${3:void} {", "    $0", "}"], "description": "function" },
+  "class": { "prefix": "class", "body": ["${1:Name} :: class {", "    ${2:field}: ${3:int},", "}"], "description": "class" },
+  "if": { "prefix": "if", "body": ["if ${1:cond} {", "    $0", "}"], "description": "if" },
+  "for": { "prefix": "for", "body": ["for ${1:i} in ${2:0}..${3:10} {", "    $0", "}"], "description": "for range" },
+  "grab c": { "prefix": "grabc", "body": ["grab ${1:name} with \"c\" from \"${2:header.h}\" as ${3:ns}"], "description": "grab C header" },
+  "test": { "prefix": "test", "body": ["test \"${1:name}\" {", "    $0", "}"], "description": "test block" }
+}

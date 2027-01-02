@@ -21,7 +21,11 @@ static const Keyword keywords[] = {
     {"return", T_RETURN}, {"break", T_BREAK}, {"continue", T_CONTINUE},
     {"true", T_TRUE},   {"false", T_FALSE},   {"and", T_AND},
     {"or", T_OR},       {"not", T_NOT},       {"as", T_AS},
-    {"class", T_CLASS},
+    {"class", T_CLASS}, {"nil", T_NIL},       {"is", T_IS},
+    {"alt", T_ALT},     {"match", T_MATCH},   {"fail", T_FAIL},
+    {"defer", T_DEFER}, {"grab", T_GRAB},     {"pub", T_PUB},
+    {"ship", T_SHIP},   {"extern", T_EXTERN}, {"with", T_WITH},
+    {"from", T_FROM},
     {NULL, T_EOF}};
 
 const char *tok_name(TokKind k)
@@ -49,17 +53,37 @@ const char *tok_name(TokKind k)
     case T_NOT: return "'not'";
     case T_AS: return "'as'";
     case T_CLASS: return "'class'";
+    case T_NIL: return "'nil'";
+    case T_IS: return "'is'";
+    case T_ALT: return "'alt'";
+    case T_MATCH: return "'match'";
+    case T_FAIL: return "'fail'";
+    case T_DEFER: return "'defer'";
+    case T_GRAB: return "'grab'";
+    case T_PUB: return "'pub'";
+    case T_SHIP: return "'ship'";
+    case T_EXTERN: return "'extern'";
+    case T_WITH: return "'with'";
+    case T_FROM: return "'from'";
     case T_DOT: return "'.'";
     case T_LPAREN: return "'('";
     case T_RPAREN: return "')'";
     case T_LBRACE: return "'{'";
     case T_RBRACE: return "'}'";
+    case T_LBRACK: return "'['";
+    case T_RBRACK: return "']'";
     case T_COMMA: return "','";
     case T_COLON: return "':'";
     case T_COLONCOLON: return "'::'";
+    case T_SEMI: return "';'";
     case T_ARROW: return "'->'";
+    case T_FATARROW: return "'=>'";
     case T_AT: return "'@'";
     case T_BANG: return "'!'";
+    case T_QUESTION: return "'?'";
+    case T_COLON_GT: return "':>'";
+    case T_TILDEGT: return "'~>'";
+    case T_AMP: return "'&'";
     case T_PLUS: return "'+'";
     case T_MINUS: return "'-'";
     case T_STAR: return "'*'";
@@ -87,12 +111,13 @@ const char *tok_name(TokKind k)
 static bool continues_line(TokKind k)
 {
     switch (k) {
-    case T_COMMA: case T_LPAREN:
+    case T_COMMA: case T_LPAREN: case T_LBRACK:
     case T_PLUS: case T_MINUS: case T_STAR: case T_SLASH: case T_PERCENT:
     case T_EQ: case T_EQEQ: case T_NEQ: case T_LT: case T_LE: case T_GT: case T_GE:
     case T_PLUSEQ: case T_MINUSEQ: case T_STAREQ: case T_SLASHEQ: case T_PERCENTEQ:
-    case T_AND: case T_OR: case T_NOT: case T_AS:
-    case T_DOTDOT: case T_DOTDOTEQ: case T_ARROW: case T_DOT:
+    case T_AND: case T_OR: case T_NOT: case T_AS: case T_IS:
+    case T_DOTDOT: case T_DOTDOTEQ: case T_ARROW: case T_FATARROW: case T_DOT:
+    case T_COLON_GT: case T_TILDEGT: case T_AMP:
         return true;
     default:
         return false;
@@ -158,6 +183,10 @@ TokenList lex(const char *src, const char *file, int line0, int col0)
         }
 
         int col = COL(i);
+
+        if (c == ':' && c1 == '>') { push(&tv, T_COLON_GT, line, col, i, i+2); i+=2; continue; }
+        if (c == '~' && c1 == '>') { push(&tv, T_TILDEGT, line, col, i, i+2); i+=2; continue; }
+        if (c == '=' && c1 == '>') { push(&tv, T_FATARROW, line, col, i, i+2); i+=2; continue; }
 
         /* identifiers and keywords */
         if (isalpha((unsigned char)c) || c == '_') {
@@ -253,12 +282,21 @@ TokenList lex(const char *src, const char *file, int line0, int col0)
         case ')': k = T_RPAREN; break;
         case '{': k = T_LBRACE; break;
         case '}': k = T_RBRACE; break;
+        case '[': k = T_LBRACK; break;
+        case ']': k = T_RBRACK; break;
         case ',': k = T_COMMA; break;
+        case ';': k = T_SEMI; break;
         case '@': k = T_AT; break;
+        case '?': k = T_QUESTION; break;
+        case '&': k = T_AMP; break;
         case ':':
             if (c1 == ':') { k = T_COLONCOLON; len = 2; }
-            else if (c1 == '>') zc_die(file, line, col, "':>' (pipe) is not supported yet");
+            else if (c1 == '>') { k = T_COLON_GT; len = 2; }
             else k = T_COLON;
+            break;
+        case '~':
+            if (c1 == '>') { k = T_TILDEGT; len = 2; }
+            else zc_die(file, line, col, "unexpected character '~'");
             break;
         case '-':
             if (c1 == '>') { k = T_ARROW; len = 2; }
@@ -269,7 +307,11 @@ TokenList lex(const char *src, const char *file, int line0, int col0)
         case '*': if (c1 == '=') { k = T_STAREQ; len = 2; } else k = T_STAR; break;
         case '/': if (c1 == '=') { k = T_SLASHEQ; len = 2; } else k = T_SLASH; break;
         case '%': if (c1 == '=') { k = T_PERCENTEQ; len = 2; } else k = T_PERCENT; break;
-        case '=': if (c1 == '=') { k = T_EQEQ; len = 2; } else k = T_EQ; break;
+        case '=':
+            if (c1 == '=') { k = T_EQEQ; len = 2; }
+            else if (c1 == '>') { k = T_FATARROW; len = 2; }
+            else { k = T_EQ; }
+            break;
         case '!': if (c1 == '=') { k = T_NEQ; len = 2; } else k = T_BANG; break;
         case '<': if (c1 == '=') { k = T_LE; len = 2; } else k = T_LT; break;
         case '>': if (c1 == '=') { k = T_GE; len = 2; } else k = T_GT; break;

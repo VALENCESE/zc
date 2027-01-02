@@ -1,0 +1,67 @@
+{
+  "name": "Zarc",
+  "scopeName": "source.zarc",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#functions" },
+    { "include": "#constants" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "meta.preprocessor.explicit.zarc", "match": "^\\s*--!.*$" },
+        { "name": "comment.line.double-dash.zarc", "match": "--.*$" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.zarc",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.zarc", "match": "\\\\." },
+        { "name": "meta.interpolation.zarc", "begin": "\\{", "end": "\\}", "patterns": [{ "include": "source.zarc" }] }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.zarc", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.float.zarc", "match": "\\b\\d[0-9_]*\\.\\d[0-9_]*([eE][+-]?\\d+)?\\b" },
+        { "name": "constant.numeric.int.zarc", "match": "\\b\\d[0-9_]*\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.zarc", "match": "\\b(if|else|while|loop|for|in|return|break|continue|match|fail|next|reach|defer)\\b" },
+        { "name": "keyword.declaration.zarc", "match": "\\b(grab|with|from|as|class|alt|trait|impl|distinct|unit|test|bench|ship|pub|seed|later|extern)\\b" },
+        { "name": "keyword.operator.zarc", "match": "\\b(and|or|not|is|as)\\b" }
+      ]
+    },
+    "types": {
+      "patterns": [
+        { "name": "storage.type.primitive.zarc", "match": "\\b(int|float|bool|str|void|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|c_int|c_char|c_void|c_long|usize|isize|String|Bud)\\b" },
+        { "name": "entity.name.type.zarc", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        { "name": "entity.name.function.zarc", "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=\\()" },
+        { "name": "entity.name.function.definition.zarc", "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=::)" }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        { "name": "constant.language.zarc", "match": "\\b(true|false|nil|self)\\b" }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.zarc", "match": "(::|->|=>|:>|~>|\\.\\.=|\\.\\.|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|\\?|@|&)" }
+      ]
+    }
+  }
+}

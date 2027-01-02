@@ -1,0 +1,6 @@
+main :: () {
+    x = @0
+    ~> print("bye")
+    x = 1
+    print("hi")
+}

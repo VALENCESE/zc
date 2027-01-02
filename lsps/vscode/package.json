@@ -1,0 +1,44 @@
+{
+  "name": "zarc-language",
+  "displayName": "Zarc",
+  "description": "Zarc language support (syntax + LSP) for VS Code",
+  "version": "0.1.0",
+  "publisher": "valencese",
+  "license": "MIT",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:zarc"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [{
+      "id": "zarc",
+      "aliases": ["Zarc", "zarc"],
+      "extensions": [".zrc"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "zarc",
+      "scopeName": "source.zarc",
+      "path": "./syntaxes/zarc.tmLanguage.json"
+    }],
+    "snippets": [{
+      "language": "zarc",
+      "path": "./snippets/zarc.json"
+    }],
+    "configuration": {
+      "title": "Zarc",
+      "properties": {
+        "zarc.zcPath": {
+          "type": "string",
+          "default": "zc",
+          "description": "Path to the zc compiler (used for diagnostics)."
+        },
+        "zarc.lsp.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to zarc LSP server.js. Defaults to the bundled server."
+        }
+      }
+    }
+  }
+}
