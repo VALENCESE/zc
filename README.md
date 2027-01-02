@@ -59,17 +59,19 @@ to clear it). Debug checks (integer overflow traps) are on, as in `zc run`.
 
 ```
 zarc <file.zrc>                         run a program (cached)
-zc run   <file.zrc>                       compile and run (overflow checks on, -O0)
-zc build <file.zrc> [-o out] [--release]  executable (-O2, or -O3; integers wrap)
+zc run   <file.zrc> [extra.c ...] [-lLIB -LDIR -IDIR]   compile and run (overflow checks on, -O0)
+zc build <file.zrc> [extra.c ...] [-lLIB -LDIR -IDIR] [-o out] [--release]  executable
 zc check <file.zrc>                       parse and type-check only
 zc emit  <file.zrc>                       print the generated C
 ```
+
+Editor/LSP support lives in [`lsps/`](./lsps) (Neovim + VS Code; see `lsps/README.md`).
 
 ```sh
 zc run examples/hello.zrc
 ```
 
-## What the language supports in v0.3
+## What the language supports in v0.4
 
 ```zarc
 square :: (x: int) -> int { x * x }          -- functions; the last expression is the return value
@@ -109,9 +111,23 @@ main :: () {
 - Integer overflow traps in `zc run` and wraps in `zc build`; division by zero always traps.
 - Errors point at `file:line:col` with a plain explanation.
 
-Not yet: `alt`, `match`, arrays and slices, `?T`, `T!` errors with `fail` and `?`, `~>`
-defer, allocators, the `:>` pipe, modules (`grab`), `ship`, `seed`, generics, traits, `test`/`bench`
-blocks, the other integer and float sizes. Interpolated strings are never freed yet.
+New in v0.4.0 (MVP): C interop via `grab name with "c" from "header.h" as ns` and `ns.func(...)`
+(simple C prototype scan), `extern` declarations, `nil` / `is nil` / `?:`, basic `defer` / `~>`
+and `fail`, extra C sources and `-l` / `-L` / `-I` link flags, and local `.zrc` module grab merge:
+
+```zarc
+grab c with "c" from "stdio.h" as c
+
+main :: () {
+    c.puts("hello from C")
+}
+```
+
+For C++ libraries use a C ABI wrapper (e.g. `cimgui` for Dear ImGui).
+
+Not yet: full `?T` / `T!` error propagation, `alt`, `match`, real arrays and slices,
+allocators, the `:>` pipe, full modules/packages, `ship`, `seed`, generics, traits, `test`/`bench`
+blocks, the other integer and float sizes, promises. Interpolated strings are never freed yet.
 
 ## Repository layout
 
